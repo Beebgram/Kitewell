@@ -12,10 +12,11 @@ import {
 import { mapTransactionFee } from "./historyFee";
 import { calculateMinimumBalance } from "./accountReserve";
 import { ORDER_BOOK_LEVELS, orderBookView } from "./orderBook";
-import { calculateMinimumBalance } from "./accountReserve";
-import { mapOutgoingSponsorships } from "./outgoingSponsorships";
-import { paymentMemoFields } from "./paymentMemo";
 
+import { calculateMinimumBalance } from "./accountReserve";
+import { paymentMemoFields } from "./paymentMemo";
+import { ORDER_BOOK_LEVELS, orderBookView } from "./orderBook";
+import { mapOutgoingSponsorships } from "./outgoingSponsorships";
 /** Shown in the lab panel when Horizon asks the client to slow down. */
 export const HORIZON_SLOWDOWN_MESSAGE =
   "The network asked the lab to slow down.";
@@ -629,6 +630,11 @@ export const getAccountDataEntries = mapAccountDataEntries;
 export const formatAccountDataValue = formatDataValue;
 export const validateManageDataName = validateDataName;
 export const validateManageDataValue = validateDataValue;
+
+
+  });
+}
+
 
 export function validateAccountMerge(source, destination, retypeDestination) {
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(source)) {
@@ -1642,8 +1648,6 @@ export async function getClaimableBalances(publicKey) {
 }
 
 export const listClaimableBalances = getClaimableBalances;
-
-
 /**
  * Load one liquidity pool (both reserves and total shares) from Horizon.
  *
@@ -2281,7 +2285,6 @@ export async function getAccountTrades(publicKey, { limit = 10, cursor } = {}) {
   if (cursor) builder = builder.cursor(cursor);
   const response = await builder.call();
   const records = response.records || [];
-
   return {
     records: records.map((trade) => ({
       id: trade.id,

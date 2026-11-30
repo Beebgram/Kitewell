@@ -37,6 +37,10 @@ import {
   createSponsoredAccountDraft,
   sponsorAccountCreationWithFreighter,
   deployKitewellContract,
+  computeWasmHash,
+  compareWasmHashes,
+  readPausedState,
+  filterEventsByBuilder,
 } from "./freighter";
 import {
   appendBuilderPage,
@@ -85,6 +89,9 @@ import {
   getTransactionMemos,
   buildPaymentsCsv,
   PAYMENTS_CSV_FILENAME,
+  getAccountMergeBlockers,
+  formatDataValue,
+  isBinaryDataValue,
 } from "./stellar";
 import { downloadCsv } from "./csvExport";
 import { buildersToCsv } from "./builderCsv";
@@ -306,9 +313,36 @@ export default function App() {
     destination: "",
     startingBalance: "",
   });
+  const [mergeForm, setMergeForm] = useState({ destination: "", retypeDestination: "" });
+  const [mergeBlockers, setMergeBlockers] = useState([]);
+
+  useEffect(() => {
+    if (!publicKey) {
+      setMergeBlockers([]);
+      return;
+    }
+    let cancelled = false;
+    getAccountMergeBlockers(publicKey)
+      .then((blockers) => {
+        if (!cancelled) setMergeBlockers(blockers);
+      })
+      .catch(() => {
+        if (!cancelled) setMergeBlockers([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [publicKey]);
   const [baseReserveInStroops, setBaseReserveInStroops] = useState(null);
   const [reserveError, setReserveError] = useState(null);
   const [reserveSubentryCount, setReserveSubentryCount] = useState("0");
+  const [limitChangeForm, setLimitChangeForm] = useState({});
+  const [openOffers, setOpenOffers] = useState([]);
+  const [offerPrices, setOfferPrices] = useState({});
+  const [offerError, setOfferError] = useState(null);
+  const [offerLoading, setOfferLoading] = useState(false);
+  const [offerRefresh, setOfferRefresh] = useState(0);
+  const [offerResult, setOfferResult] = useState(null);
   const [pathForm, setPathForm] = useState({
     mode: "strictSend",
     destination: "",
@@ -360,6 +394,17 @@ export default function App() {
   const [sessionContractId, setSessionContractId] = useState(null);
   const [deployedContracts, setDeployedContracts] = useState([]);
   const [wasmFile, setWasmFile] = useState(null);
+  const [localWasmHash, setLocalWasmHash] = useState(null);
+  const [onChainWasmHash, setOnChainWasmHash] = useState(null);
+  const [wasmCompareResult, setWasmCompareResult] = useState(null);
+  const [registrationPaused, setRegistrationPaused] = useState(null);
+  const [pausedReadError, setPausedReadError] = useState(null);
+  const [builderFilterInput, setBuilderFilterInput] = useState("");
+  const [activeBuilderFilter, setActiveBuilderFilter] = useState("");
+  const [builderFilterError, setBuilderFilterError] = useState(null);
+  const [accountFiguresTimestamp, setAccountFiguresTimestamp] = useState(null);
+  const [accountFiguresStale, setAccountFiguresStale] = useState(false);
+
   const [confirmRedeploy, setConfirmRedeploy] = useState(false);
   const [deployError, setDeployError] = useState(null);
   const tabRefs = useRef([]);
@@ -798,7 +843,6 @@ export default function App() {
       setLoading("");
     }
   };
-
   const refreshAccountDetails = async () => {
     if (!publicKey) return;
     try {
@@ -936,7 +980,6 @@ export default function App() {
       setLoading("");
     }
   };
-
   const handleClaimClaimable = async (balance) => {
     if (!publicKey) return showToast("Connect Freighter first.", "error");
     setLoading(`claimable-${balance.id}`);
@@ -964,7 +1007,6 @@ export default function App() {
       setLoading("");
     }
   };
-
   const handleConnect = async () => {
     setLoading("connect");
     try {
@@ -2848,22 +2890,6 @@ export default function App() {
       }
     }
   };
-
-  useEffect(() => () => stopOfferWatch(), [stopOfferWatch]);
-
-  const handleInspect = (event) => {
-    event.preventDefault();
-    setInspectError(null);
-    setInspectResult(null);
-    try {
-      setInspectResult(
-        decodeTransactionEnvelope(inspectForm.xdr, activeNetwork.passphrase)
-      );
-    } catch (e) {
-      setInspectError(e.message || "XDR could not be read.");
-    }
-  };
-
   const copyContractId = async (contractId) => {
     const result = await copyToClipboardResult(contractId);
     showToast(
@@ -2872,6 +2898,13 @@ export default function App() {
     );
   };
 
+  const copyDataValue = async (value) => {
+    const result = await copyToClipboardResult(formatDataValue(value));
+    showToast(
+      result.ok ? "Data value copied." : "Could not copy — select the value manually.",
+      result.ok ? "success" : "error"
+    );
+  };
   const handleDeploy = async () => {
     if (activeNetwork.id !== "TESTNET") {
       return showToast("Contract deploy is Testnet-only.", "error");
@@ -3517,6 +3550,41 @@ export default function App() {
                           </span>
                         </div>
                       </div>
+                      <div className="metadata-grid" style={{ marginTop: 12 }}>
+                        <span className="metadata-label">Data entries</span>
+                        {accountDetails.dataEntries?.length > 0 ? (
+                          accountDetails.dataEntries.map((entry) => {
+                            const isBinary = isBinaryDataValue(entry.value);
+                            const text = formatDataValue(entry.value);
+                            return (
+                              <div key={entry.name} className="data-entry-row">
+                                <span className="data-entry-name" style={{ width: "40%" }}>
+                                  {entry.name}
+                                </span>
+                                <span className="data-entry-value" style={{ width: "60%" }}>
+                                  {isBinary && (
+                                    <span className="data-entry-binary">Binary (hex)</span>
+                                  )}
+                                  {text}
+                                  {text && (
+                                    <button
+                                      type="button"
+                                      className="btn btn--ghost btn--sm"
+                                      onClick={() => copyDataValue(entry.value)}
+                                    >
+                                      Copy
+                                    </button>
+                                  )}
+                                </span>
+                              </div>
+                            );
+                          })
+                        ) : (
+                          <span className="muted" style={{ width: "60%" }}>
+                            No data entries
+                          </span>
+                        )}
+                      </div>
                       <p className="muted" role="status" style={{ marginTop: 8 }}>
                         {accountDetails.ledgerStatus?.message ?? "Ledger age unknown."}
                       </p>
@@ -3531,6 +3599,90 @@ export default function App() {
                       </a>
                     </div>
                   )}
+                  <div className="section__row">
+                    <button className="btn btn--secondary" type="button" onClick={handleDisconnect}>
+                      Disconnect
+                    </button>
+                    <button
+                      className="btn btn--secondary"
+                      type="button"
+                      onClick={handleDownloadAccountSnapshot}
+                      disabled={loading === "snapshot"}
+                      title="Download a JSON snapshot of this account"
+                    >
+                      {loading === "snapshot" ? (
+                        <>
+                          <Spinner /> Exporting…
+                        </>
+                      ) : (
+                        "Download account JSON"
+                      )}
+                    </button>
+                  </div>
+                  <form className="form" onSubmit={handleMergeAccount} style={{ marginTop: 16 }}>
+                    <h3 className="subhead">Merge account</h3>
+                    <p className="muted">
+                      Send all XLM to another account and close this one. The account can only be
+                      merged once it has no trustlines, offers, data entries, or created claimable
+                      balances.
+                    </p>
+                    {mergeBlockers.length > 0 && (
+                      <div className="info-box info-box--warning" role="alert">
+                        <span className="eyebrow">Merge blocked</span>
+                        <ul>
+                          {mergeBlockers.map((blocker) => (
+                            <li key={blocker}>{blocker}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    <label className="label" htmlFor="merge-destination">
+                      Destination public key
+                    </label>
+                    <input
+                      id="merge-destination"
+                      className="input"
+                      value={mergeForm.destination}
+                      onChange={(e) =>
+                        setMergeForm((prev) => ({
+                          ...prev,
+                          destination: e.target.value,
+                        }))
+                      }
+                      placeholder="G..."
+                      required
+                    />
+                    <label className="label" htmlFor="merge-retype">
+                      Retype destination public key
+                    </label>
+                    <input
+                      id="merge-retype"
+                      className="input"
+                      value={mergeForm.retypeDestination}
+                      onChange={(e) =>
+                        setMergeForm((prev) => ({
+                          ...prev,
+                          retypeDestination: e.target.value,
+                        }))
+                      }
+                      placeholder="G..."
+                      required
+                    />
+                    <button
+                      className="btn btn--primary"
+                      type="submit"
+                      disabled={loading === "merge" || mergeBlockers.length > 0}
+                    >
+                      {loading === "merge" ? (
+                        <>
+                          <Spinner /> Merging…
+                        </>
+                      ) : (
+                        "Merge account"
+                      )}
+                    </button>
+                  </form>
+
                   <div className="info-box">
                     <span className="eyebrow">Sponsorships given</span>
                     {sponsorshipsError ? (
